@@ -8,17 +8,7 @@ struct Editor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
             HStack(spacing: 12) {
-                Image(systemName: "waveform.path")
-                    .font(.title3)
-                    .foregroundStyle(.cyan)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Tuna").font(.title3.weight(.semibold))
-                    Text(model.name.isEmpty ? "No calibration profile" : model.name)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
+                profileMenu
                 Spacer(minLength: 10)
                 Picker("Target Curve", selection: Binding(
                     get: { model.config.target },
@@ -29,7 +19,6 @@ struct Editor: View {
                     Text("Marshall-style").tag(UInt32(ACTargetMarshall))
                 }
                 .fixedSize()
-                Button("Import Profile…", action: model.importProfile)
             }
 
             HStack(spacing: 14) {
@@ -41,58 +30,51 @@ struct Editor: View {
                     Text("Mixed").tag(UInt32(1))
                     Text("Linear Phase").tag(UInt32(2))
                 }
+                .labelsHidden()
+                .help("Filter")
                 .fixedSize()
                 Text(String(format: "%.2f ms", model.latencyMS))
-                    .font(.caption.monospacedDigit())
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    .frame(width: 60, alignment: .leading)
                     .accessibilityLabel("Filter latency")
-                Spacer()
-                Text("Left").foregroundStyle(.cyan)
-                Text("Right").foregroundStyle(.orange)
-                if model.plot.bandShape != nil {
-                    Text("Band shape").foregroundStyle(.purple)
-                    Text("Dashed: without band").foregroundStyle(.secondary)
-                } else {
-                    Text("Dashed: profile").foregroundStyle(.secondary)
-                }
+                Spacer(minLength: 0)
+                calibrationRange
             }
             .font(.caption)
-
-            calibrationRange
 
             ResponsePlot(model: model, nodes: nodes)
                 .frame(minHeight: 190, idealHeight: 227, maxHeight: .infinity)
 
-            HStack {
+            HStack(spacing: 4) {
+                ForEach(nodes, id: \.self) { index in
+                    let selected = model.selection == index
+                    Button { model.selection = index } label: {
+                        Text("\(index + 1)")
+                            .font(.callout.weight(.medium).monospacedDigit())
+                            .foregroundStyle(selected ? .primary : .secondary)
+                            .frame(width: 30, height: 24)
+                            .background(.primary.opacity(selected ? 0.13 : 0), in: RoundedRectangle(cornerRadius: 5))
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Select band \(index + 1)")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
                 Button {
                     model.addBand()
                 } label: {
-                    Label("Add Band", systemImage: "plus")
+                    Image(systemName: "plus")
+                        .font(.callout.weight(.medium))
+                        .frame(width: 30, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .disabled(nodes.count == bandCount)
-                Picker("New band", selection: $model.editChannels) {
-                    Text("L").tag(UInt32(1))
-                    Text("R").tag(UInt32(2))
-                    Text("Link").tag(UInt32(3))
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 113)
-                Spacer()
-                ForEach(nodes, id: \.self) { index in
-                    Button("\(index + 1)") { model.selection = index }
-                        .buttonStyle(.bordered)
-                        .tint(model.selection == index ? .accentColor : .secondary)
-                        .accessibilityLabel("Select band \(index + 1)")
-                }
+                .accessibilityLabel("Add Band")
+                .help("Add Band")
             }
+            .buttonStyle(.borderless)
             if let index = model.selection, model.band(index).channels != 0 {
                 bandControls(index).id(index)
-            } else {
-                Text("Select a band to edit its values.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(height: 25)
             }
 
             Divider()
@@ -103,13 +85,15 @@ struct Editor: View {
                 ))
                 .help(String(format: "Exported delays: L %.2f ms, R %.2f ms",
                              model.config.left.delay_ms, model.config.right.delay_ms))
-                Toggle("Safe headroom", isOn: Binding(
-                    get: { model.config.safe_headroom != 0 },
-                    set: { enabled in model.change { $0.safe_headroom = enabled ? 1 : 0 } }
-                ))
-                Text(String(format: "%.1f dB", model.plot.headroom))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 7) {
+                    Toggle("Safe headroom", isOn: Binding(
+                        get: { model.config.safe_headroom != 0 },
+                        set: { enabled in model.change { $0.safe_headroom = enabled ? 1 : 0 } }
+                    ))
+                    Text(String(format: "%.1f dB", model.plot.headroom))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 if model.clipping {
                     Label("Output overload", systemImage: "exclamationmark.circle.fill")
@@ -119,8 +103,12 @@ struct Editor: View {
                 HStack(spacing: 6) {
                     Slider(value: Binding(
                         get: { model.config.wet },
-                        set: { value in model.change { $0.wet = value } }
-                    ), in: 0...1, step: 0.01) {
+                        set: { value in
+                            let wet = (value * 100).rounded() / 100
+                            guard wet != model.config.wet else { return }
+                            model.change { $0.wet = wet }
+                        }
+                    ), in: 0...1) {
                         Text("Dry/Wet")
                     }
                     .accessibilityLabel("Dry/Wet")
@@ -150,12 +138,48 @@ struct Editor: View {
         }
     }
 
+    private var profileMenu: some View {
+        let active = model.activeProfile
+        let profiles = model.profiles
+        let names = Dictionary(grouping: profiles, by: \.name)
+        let labels = Dictionary(uniqueKeysWithValues: names.values.flatMap { group in
+            group.enumerated().map { index, profile in
+                (profile.id, group.count == 1 ? profile.name : "\(profile.name) (\(index + 1))")
+            }
+        })
+        let title = active.map { labels[$0.id] ?? $0.name } ?? "No calibration profile"
+        return Menu {
+            ForEach(profiles) { profile in
+                let label = labels[profile.id] ?? profile.name
+                Button {
+                    model.selectProfile(profile)
+                } label: {
+                    if profile.id == active?.id {
+                        Label(label, systemImage: "checkmark")
+                    } else {
+                        Text(label)
+                    }
+                }
+            }
+            if !profiles.isEmpty { Divider() }
+            Button("Add New Profile…", action: model.importProfile)
+        } label: {
+            Text(title)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .frame(maxWidth: 340, alignment: .leading)
+        .help(title)
+        .accessibilityLabel("Calibration profile")
+        .accessibilityValue(title)
+    }
+
     private var calibrationRange: some View {
         let limited = model.config.range_enabled != 0
         let low = model.config.range_low == 0 ? 200 : model.config.range_low
         let high = model.config.range_high == 0 ? 5000 : model.config.range_high
         return HStack(spacing: 8) {
-            Toggle("Limit Calibration Range", isOn: Binding(
+            Toggle("Limit range", isOn: Binding(
                 get: { model.config.range_enabled != 0 },
                 set: { enabled in
                     model.change {
@@ -168,26 +192,28 @@ struct Editor: View {
                 }
             ))
             .help("Limits the imported profile. Target Curve and manual EQ stay active at all frequencies.")
-            HStack(spacing: 4) {
-                NumberField(label: "Lower calibration frequency", value: Float(low),
-                            range: 20...Float(high - 1), digits: 0, live: false) { value in
-                    guard model.config.range_enabled != 0 else { return }
-                    model.change { $0.range_low = min(UInt32(value.rounded()), $0.range_high - 1) }
+            if limited {
+                HStack(spacing: 4) {
+                    NumberField(label: "Lower calibration frequency", value: Float(low),
+                                range: 20...Float(high - 1), digits: 0, live: false) { value in
+                        guard model.config.range_enabled != 0 else { return }
+                        model.change { $0.range_low = min(UInt32(value.rounded()), $0.range_high - 1) }
+                    }
+                    .frame(width: 59)
+                    Text("–").accessibilityHidden(true)
+                    NumberField(label: "Upper calibration frequency", value: Float(high),
+                                range: Float(low + 1)...20_000, digits: 0, live: false) { value in
+                        guard model.config.range_enabled != 0 else { return }
+                        model.change { $0.range_high = max(UInt32(value.rounded()), $0.range_low + 1) }
+                    }
+                    .frame(width: 59)
+                    Text("Hz").foregroundStyle(.secondary)
                 }
-                .frame(width: 59)
-                Text("–").accessibilityHidden(true)
-                NumberField(label: "Upper calibration frequency", value: Float(high),
-                            range: Float(low + 1)...20_000, digits: 0, live: false) { value in
-                    guard model.config.range_enabled != 0 else { return }
-                    model.change { $0.range_high = max(UInt32(value.rounded()), $0.range_low + 1) }
-                }
-                .frame(width: 59)
-                Text("Hz").foregroundStyle(.secondary)
+            } else {
+                Text("Full range").foregroundStyle(.secondary)
             }
-            .disabled(!limited)
-            Spacer()
         }
-        .font(.caption)
+        .fixedSize()
     }
 
     private func bandControls(_ index: Int) -> some View {

@@ -6,9 +6,22 @@ EDITOR := Sources/Tuna/Editor
 
 SDK := build/AudioUnitSDK
 SDK_REVISION := bd98b31feff57a15989fcfab4cd86dc63382b1ac
-COMPONENT := build/Tuna.component
+BUILD_OUTPUT := build
+COMPONENT_NAME := Tuna
+UI_MODULE := TunaUI
 COMPONENTS_DIR ?= $(HOME)/Library/Audio/Plug-Ins/Components
 COMPONENT_NAMES := "Tuna.component" "Audio Calibration.component"
+
+ifeq ($(TUNA_DEV),1)
+ifneq ($(filter install uninstall,$(MAKECMDGOALS)),)
+$(error install and uninstall manage the release AU only)
+endif
+BUILD_OUTPUT := build/dev
+COMPONENT_NAME := Tuna Dev
+UI_MODULE := TunaDevUI
+DEV_FLAG := -DTUNA_DEV
+endif
+COMPONENT := $(BUILD_OUTPUT)/$(COMPONENT_NAME).component
 
 BUILD_ARCH := $(shell uname -m)
 ifeq ($(BUILD_ARCH),arm64)
@@ -28,7 +41,7 @@ dsp:
 	cargo build --manifest-path "$(CORE_MANIFEST)" --release --locked --target "$(RUST_TARGET)"
 
 build: dsp
-	@mkdir -p build
+	@mkdir -p "$(BUILD_OUTPUT)"
 	@if [[ ! -d "$(SDK)/.git" ]]; then \
 		git -c advice.detachedHead=false clone --quiet --depth 1 --branch AudioUnitSDK-1.4.0 \
 			https://github.com/apple/AudioUnitSDK.git "$(SDK)"; \
@@ -36,8 +49,8 @@ build: dsp
 	@test "$$(git -C "$(SDK)" rev-parse HEAD)" = "$(SDK_REVISION)" || \
 		{ echo "Unexpected AudioUnitSDK revision in $(SDK)" >&2; exit 1; }
 	xcrun swiftc -swift-version 5 -target "$(BUILD_ARCH)-apple-macosx$(MACOSX_DEPLOYMENT_TARGET)" -O \
-		-module-name TunaUI -parse-as-library -import-objc-header $(EDITOR)/EditorBridge.h \
-		-I Sources/Tuna -I $(CORE)/include -whole-module-optimization -emit-object $(EDITOR)/*.swift -o build/Editor.o
+		$(DEV_FLAG) -module-name $(UI_MODULE) -parse-as-library -import-objc-header $(EDITOR)/EditorBridge.h \
+		-I Sources/Tuna -I $(CORE)/include -whole-module-optimization -emit-object $(EDITOR)/*.swift -o "$(BUILD_OUTPUT)/Editor.o"
 	mkdir -p "$(COMPONENT)/Contents/MacOS" "$(COMPONENT)/Contents/Resources"
 	@set -eu; \
 	version="$(VERSION)"; \
@@ -49,12 +62,18 @@ build: dsp
 	/usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $$version" \
 		-c "Add :CFBundleVersion string $$packed" -c "Add :AudioComponents:0:version integer $$packed" \
 		"$(COMPONENT)/Contents/Info.plist"
+ifeq ($(TUNA_DEV),1)
+	/usr/libexec/PlistBuddy -c 'Set :CFBundleName Tuna Dev' \
+		-c 'Set :CFBundleIdentifier co.myrt.audio-calibration.dev' \
+		-c 'Set :AudioComponents:0:name Myrt: Tuna Dev' -c 'Set :AudioComponents:0:subtype TDev' \
+		"$(COMPONENT)/Contents/Info.plist"
+endif
 	cp "$(SDK)/LICENSE.txt" "$(COMPONENT)/Contents/Resources/AudioUnitSDK-LICENSE.txt"
 	@set -e; \
 	swift_compiler="$$(xcrun --find swiftc)"; \
 	swift_libraries="$$(dirname "$$swift_compiler")/../lib/swift/macosx"; \
 	xcrun clang++ -bundle -std=c++23 -O3 -DNDEBUG -fobjc-arc -fvisibility=hidden -arch "$(BUILD_ARCH)" \
-		-I "$(SDK)/include" -I $(CORE)/include Sources/Tuna/Calibration.mm "$(SDK)"/src/AudioUnitSDK/*.cpp build/Editor.o \
+		$(DEV_FLAG) -I "$(SDK)/include" -I $(CORE)/include Sources/Tuna/Calibration.mm "$(SDK)"/src/AudioUnitSDK/*.cpp "$(BUILD_OUTPUT)/Editor.o" \
 		"$(CORE)/target/$(RUST_TARGET)/release/libtuna.a" \
 		-framework AudioToolbox -framework CoreAudio -framework CoreMIDI -framework CoreFoundation \
 		-framework AppKit -framework SwiftUI -framework Accelerate -framework UniformTypeIdentifiers \
@@ -114,11 +133,10 @@ lint:
 PROFILE ?= Tests/Tuna/Fixtures/asymmetric.tmreq
 test-au: build
 	@test -f "$(PROFILE)" || { echo 'Usage: make test-au PROFILE=/path/to/asymmetric-stereo.tmreq' >&2; exit 1; }
-	mkdir -p build
-	xcrun clang++ -std=c++23 -O3 -arch "$(BUILD_ARCH)" -I Sources/Tuna -I $(CORE)/include Tests/Tuna/verify.cpp \
+	xcrun clang++ -std=c++23 -O3 -arch "$(BUILD_ARCH)" $(DEV_FLAG) -I Sources/Tuna -I $(CORE)/include Tests/Tuna/verify.cpp \
 		"$(CORE)/target/$(RUST_TARGET)/release/libtuna.a" \
-		-framework AudioToolbox -framework CoreFoundation -framework Accelerate -o build/verify
-	build/verify "$(PROFILE)" "$(COMPONENT)/Contents/MacOS/Tuna"
+		-framework AudioToolbox -framework CoreFoundation -framework Accelerate -o "$(BUILD_OUTPUT)/verify"
+	"$(BUILD_OUTPUT)/verify" "$(PROFILE)" "$(COMPONENT)/Contents/MacOS/Tuna"
 
 publish:
 	@sed -E 's/^version = "[^"]+"/version = "${VERSION}"/' $(CORE_MANIFEST) > $(CORE_MANIFEST).tmp

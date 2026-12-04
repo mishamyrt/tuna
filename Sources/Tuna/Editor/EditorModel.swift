@@ -17,22 +17,32 @@ final class EditorModel: ObservableObject {
             if selection != oldValue { updateCurves() }
         }
     }
-    @Published var editChannels: UInt32 = 3
+    @Published private var savedProfiles: [CalibrationProfile]
 
     private let unit: AudioUnit
+    private let library: ProfileLibrary
     private var calculatingCurves = false
     private var needsCurveUpdate = false
+    private var settingsSave: Task<Void, Never>?
     private var lastClip = Date.distantPast
 
-    init(unit: AudioUnit) {
+    init(unit: AudioUnit, library: ProfileLibrary) {
         self.unit = unit
+        self.library = library
+        savedProfiles = library.load()
         refresh()
     }
 
-    var name: String {
-        withUnsafeBytes(of: config.name) {
-            let bytes = $0.prefix { $0 != 0 }
-            return String(decoding: bytes, as: UTF8.self)
+    var activeProfile: CalibrationProfile? { CalibrationProfile(config: config) }
+
+    var profiles: [CalibrationProfile] {
+        var profiles = savedProfiles
+        if let activeProfile, !profiles.contains(where: { $0.id == activeProfile.id }) {
+            profiles.append(activeProfile)
+        }
+        return profiles.sorted {
+            let order = $0.name.localizedStandardCompare($1.name)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
         }
     }
 
@@ -68,7 +78,10 @@ final class EditorModel: ObservableObject {
                withUnsafeBytes(of: config) { newBytes.elementsEqual($0) }
            }) {
             config = current
-            if let selection, band(selection).channels == 0 { self.selection = nil }
+            let index = selection ?? 0
+            if selection == nil || band(index).channels == 0 {
+                selection = nearbyBand(from: index)
+            }
             needsUpdate = true
         }
         if needsUpdate { updateCurves() }
@@ -84,36 +97,88 @@ final class EditorModel: ObservableObject {
         panel.begin { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
             do {
-                let handle = try FileHandle(forReadingFrom: url)
-                defer { try? handle.close() }
-                let limit = 64 * 1024
-                if try handle.seekToEnd() > UInt64(limit) {
-                    self.error = "The profile exceeds 64 KB."
-                    return
-                }
-                try handle.seek(toOffset: 0)
-                let data = try handle.read(upToCount: limit + 1) ?? Data()
-                var candidate = self.config
-                let valid = url.deletingPathExtension().lastPathComponent.withCString { name in
-                    data.withUnsafeBytes {
-                        ac_import($0.bindMemory(to: UInt8.self).baseAddress, $0.count, name, &candidate)
-                    }
-                }
-                if valid {
-                    self.send(candidate)
-                } else {
-                    self.error = "Couldn’t read this preset. Export a stereo Room EQ (.tmreq) file for RME from SoundID Reference."
-                }
+                try self.addProfile(from: url)
             } catch {
                 self.error = error.localizedDescription
             }
         }
     }
 
+    func addProfile(from url: URL) throws {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let limit = 64 * 1024
+        let data = try handle.read(upToCount: limit + 1) ?? Data()
+        guard data.count <= limit else {
+            error = "The profile exceeds 64 KB."
+            return
+        }
+        var candidate = config
+        let valid = url.deletingPathExtension().lastPathComponent.withCString { name in
+            data.withUnsafeBytes {
+                ac_import($0.bindMemory(to: UInt8.self).baseAddress, $0.count, name, &candidate)
+            }
+        }
+        guard valid, let profile = CalibrationProfile(config: candidate) else {
+            error = "Couldn’t read this preset. Export a stereo Room EQ (.tmreq) file for RME from SoundID Reference."
+            return
+        }
+        try remember(profile)
+        selectProfile(profile)
+    }
+
+    func selectProfile(_ profile: CalibrationProfile) {
+        let active = activeProfile
+        guard active?.id != profile.id else { return }
+        do {
+            let saved = try library.settings(for: profile)
+            if let active {
+                try remember(active)
+                try library.saveSettings(config, for: active)
+            }
+            settingsSave?.cancel()
+            var candidate = saved ?? config
+            if saved == nil, active != nil {
+                candidate = ACConfig()
+                candidate.version = 2
+                candidate.safe_headroom = 1
+                candidate.wet = 1
+            }
+            profile.apply(to: &candidate)
+            if send(candidate) {
+                selection = nearbyBand(from: 0)
+                if saved == nil { scheduleSettingsSave() }
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func remember(_ profile: CalibrationProfile) throws {
+        guard !savedProfiles.contains(where: { $0.id == profile.id }) else { return }
+        try library.save(profile)
+        savedProfiles = library.load()
+    }
+
     func change(_ update: (inout ACConfig) -> Void) {
         var edited = config
         update(&edited)
-        send(edited)
+        if send(edited) { scheduleSettingsSave() }
+    }
+
+    private func scheduleSettingsSave() {
+        settingsSave?.cancel()
+        settingsSave = Task { [weak self, config, library] in
+            do {
+                try await Task.sleep(for: .milliseconds(300))
+                if let profile = CalibrationProfile(config: config) {
+                    try library.saveSettings(config, for: profile)
+                }
+            } catch is CancellationError {
+            } catch {
+                self?.error = error.localizedDescription
+            }
+        }
     }
 
     func edit(_ index: Int, _ update: (inout ACBand) -> Void) {
@@ -124,29 +189,38 @@ final class EditorModel: ObservableObject {
 
     func addBand() {
         guard let index = (0..<bandCount).first(where: { band($0).channels == 0 }) else { return }
-        edit(index) { $0 = ACBand(frequency: 1000, gain: 0, q: 1, kind: 0, channels: editChannels) }
+        edit(index) { $0 = ACBand(frequency: 1000, gain: 0, q: 1, kind: 0, channels: 3) }
         selection = index
     }
 
     func removeBand(_ index: Int) {
         edit(index) { $0 = ACBand() }
-        selection = nil
+        if selection == index, band(index).channels == 0 {
+            selection = nearbyBand(from: index)
+        }
     }
 
-    private func send(_ candidate: ACConfig) {
+    private func nearbyBand(from index: Int) -> Int? {
+        (0..<index).last { band($0).channels != 0 }
+            ?? (index..<bandCount).first { band($0).channels != 0 }
+    }
+
+    private func send(_ candidate: ACConfig) -> Bool {
         var edit = ACConfigEdit(original: config, updated: candidate)
         let result = AudioUnitSetProperty(unit, UInt32(ACConfigEditProperty), kAudioUnitScope_Global, 0,
                                           &edit, UInt32(MemoryLayout<ACConfigEdit>.size))
         if result == noErr {
             config = candidate
             updateCurves()
+            return true
         } else {
             if result == ACConfigChanged {
                 refresh()
                 error = "The host changed the settings. Apply your edit again."
-                return
+                return false
             }
             error = "The audio effect couldn’t apply the settings (\(result))."
+            return false
         }
     }
 

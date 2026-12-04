@@ -12,6 +12,8 @@ auval -v aufx ACal Myrt
 
 `make install` builds and installs Tuna in your user Audio Units folder. When you update Tuna, the command replaces the previous component. Tuna uses the same AU identifier as Audio Calibration, so existing presets are compatible.
 
+Run `make TUNA_DEV=1 test-au` to build and test `build/dev/Tuna Dev.component`. Copy the component to your user Audio Units folder to load **Myrt → Tuna Dev** alongside Tuna. Validate it with `auval -v aufx TDev Myrt`.
+
 The release uses a self-signed certificate. If you installed Tuna or Audio Calibration manually, run `make uninstall` from the repository root before switching to Homebrew.
 
 ## Audio processing

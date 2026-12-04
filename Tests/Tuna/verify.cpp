@@ -390,12 +390,20 @@ int main(int argc, char** argv)
            "reject a truncated preset");
     expect(std::strcmp(config.name, "Test profile") == 0, "failed import should preserve the profile");
 
+#ifdef TUNA_DEV
+    const AudioComponentDescription description{kAudioUnitType_Effect, 'TDev', 'Myrt', 0, 0};
+    const auto name = CFSTR("Myrt: Tuna Dev");
+    const auto editor = CFSTR("TunaDevViewFactory");
+#else
     const AudioComponentDescription description{kAudioUnitType_Effect, 'ACal', 'Myrt', 0, 0};
+    const auto name = CFSTR("Myrt: Tuna");
+    const auto editor = CFSTR("CalibrationViewFactory");
+#endif
     const auto bundle = dlopen(argv[2], RTLD_NOW | RTLD_LOCAL);
     expect(bundle, "load the built Tuna binary");
     const auto factory = reinterpret_cast<AudioComponentFactoryFunction>(dlsym(bundle, "CalibrationFactory"));
     expect(factory, "load the Tuna factory");
-    const auto component = AudioComponentRegister(&description, CFSTR("Myrt: Tuna"), 0, factory);
+    const auto component = AudioComponentRegister(&description, name, 0, factory);
     expect(component, "register built component for verification");
     AudioUnit unit = nullptr;
     check(AudioComponentInstanceNew(component, &unit), "open AU");
@@ -403,7 +411,7 @@ int main(int argc, char** argv)
     UInt32 size = sizeof(view);
     check(AudioUnitGetProperty(unit, kAudioUnitProperty_CocoaUI, kAudioUnitScope_Global, 0, &view, &size),
           "get SwiftUI view factory");
-    expect(CFEqual(view.mCocoaAUViewClass[0], CFSTR("CalibrationViewFactory")), "wrong editor factory");
+    expect(CFEqual(view.mCocoaAUViewClass[0], editor), "wrong editor factory");
     CFRelease(view.mCocoaAUViewClass[0]);
     CFRelease(view.mCocoaAUViewBundleLocation);
 

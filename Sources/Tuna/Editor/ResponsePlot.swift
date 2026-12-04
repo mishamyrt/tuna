@@ -64,18 +64,44 @@ struct ResponsePlot: View {
     var body: some View {
         let curves = model.plot.curves
         let bandShape = model.plot.bandShape
-        GeometryReader { proxy in
-            let plot = CGRect(x: 46, y: 12, width: max(1, proxy.size.width - 59),
-                              height: max(1, proxy.size.height - 35))
-            ZStack(alignment: .topLeading) {
-                responseCanvas(curves: curves, bandShape: bandShape, in: plot)
-                ForEach(nodes, id: \.self) { index in
-                    bandNode(index, in: plot)
-                }
+        VStack(alignment: .trailing, spacing: 0) {
+            HStack(spacing: 14) {
+                legendItem("Left", color: .cyan)
+                legendItem("Right", color: .orange)
+                if bandShape != nil { legendItem("Band shape", color: .purple) }
+                legendItem(bandShape == nil ? "Profile" : "Without band", color: .secondary, dashed: true)
             }
-            .coordinateSpace(name: "response")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.top, 8)
+            .padding(.horizontal, 13)
+
+            GeometryReader { proxy in
+                let plot = CGRect(x: 46, y: 6, width: max(1, proxy.size.width - 59),
+                                  height: max(1, proxy.size.height - 29))
+                ZStack(alignment: .topLeading) {
+                    responseCanvas(curves: curves, bandShape: bandShape, in: plot)
+                    ForEach(nodes, id: \.self) { index in
+                        bandNode(index, in: plot)
+                    }
+                }
+                .coordinateSpace(name: "response")
+            }
         }
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func legendItem(_ label: String, color: Color, dashed: Bool = false) -> some View {
+        HStack(spacing: 5) {
+            Path { line in
+                line.move(to: CGPoint(x: 0, y: 4))
+                line.addLine(to: CGPoint(x: 14, y: 4))
+            }
+            .stroke(color, style: StrokeStyle(lineWidth: 1.5, dash: dashed ? [3, 3] : []))
+            .frame(width: 14, height: 8)
+            .accessibilityHidden(true)
+            Text(label)
+        }
     }
 
     private func responseCanvas(curves: [Curve], bandShape: [Float]?, in plot: CGRect) -> some View {
@@ -89,7 +115,7 @@ struct ResponsePlot: View {
                 context.stroke(Path { line in
                     line.move(to: CGPoint(x: plot.minX, y: y))
                     line.addLine(to: CGPoint(x: plot.maxX, y: y))
-                }, with: .color(.secondary.opacity(db == 0 ? 0.57 : 0.25)), lineWidth: 0.7)
+                }, with: .color(.secondary.opacity(db == 0 ? 0.55 : 0.14)), lineWidth: 0.7)
                 context.draw(Text("\(Int(db)) dB").font(.system(size: 9, design: .monospaced))
                     .foregroundStyle(.secondary), at: CGPoint(x: plot.minX - 6, y: y), anchor: .trailing)
             }
@@ -98,7 +124,7 @@ struct ResponsePlot: View {
                 context.stroke(Path { line in
                     line.move(to: CGPoint(x: x, y: plot.minY))
                     line.addLine(to: CGPoint(x: x, y: plot.maxY))
-                }, with: .color(.secondary.opacity(0.25)), lineWidth: 0.7)
+                }, with: .color(.secondary.opacity(0.11)), lineWidth: 0.7)
                 context.draw(Text(label).font(.system(size: 9, design: .monospaced))
                     .foregroundStyle(.secondary), at: CGPoint(x: x, y: plot.maxY + 12))
             }
@@ -110,12 +136,12 @@ struct ResponsePlot: View {
                 fill.addLine(to: CGPoint(x: plot.maxX, y: plot.midY))
                 fill.addLine(to: CGPoint(x: plot.minX, y: plot.midY))
                 fill.closeSubpath()
-                response.fill(fill, with: .color(.purple.opacity(0.20)))
+                response.fill(fill, with: .color(.purple.opacity(0.13)))
                 response.stroke(outline, with: .color(.purple), lineWidth: 1.25)
             }
             for curve in curves {
                 response.stroke(path(curve.values, in: plot),
-                                with: .color(curve.color.opacity(curve.reference ? 0.65 : 0.95)),
+                                with: .color(curve.color.opacity(curve.reference ? 0.42 : 0.95)),
                                 style: StrokeStyle(lineWidth: curve.reference ? 1 : 1.65,
                                                    dash: curve.reference ? [3, 4] : []))
             }
@@ -140,7 +166,7 @@ struct ResponsePlot: View {
         .accessibilityLabel("Band \(index + 1)")
         .position(x: abscissa(Double(band.frequency), in: plot),
                   y: ordinate(Double(band.gain), in: plot))
-        .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("response"))
+        .highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("response"))
             .onChanged { value in
                 model.selection = index
                 let x = min(1, max(0, Double((value.location.x - plot.minX) / plot.width)))

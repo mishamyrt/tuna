@@ -27,6 +27,8 @@ macOS may ask you to approve the plug-in the first time your audio host loads it
 
 1. In SoundID Reference, choose **Export → RME** to save your stereo monitor profile as a `.tmreq` file.
 2. Add **Myrt → Tuna** in your AUv2 host. In SoundSource, choose **System Output → Add Effect → Myrt → Tuna**.
-3. Open the Tuna editor, click **Import Profile…**, and select the exported file.
+3. Open the Tuna editor, choose **Add New Profile…** from the profile menu, and select the exported file. Use the same menu to switch between profiles added on this Mac.
+
+Each profile remembers its manual EQ, calibration range, target curve, filter mode, time alignment, safe headroom, and Dry/Wet. The current profile and settings are also stored in the host's AU preset.
 
 For source builds, tests, and audio processing details, see [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -281,14 +281,19 @@ public:
             }
             case kAudioUnitProperty_CocoaUI: {
                 @autoreleasepool {
-                    Class factory = NSClassFromString(@"CalibrationViewFactory");
+#ifdef TUNA_DEV
+                    NSString* factoryName = @"TunaDevViewFactory";
+#else
+                    NSString* factoryName = @"CalibrationViewFactory";
+#endif
+                    Class factory = NSClassFromString(factoryName);
                     NSURL* url = factory ? [NSBundle bundleForClass:factory].bundleURL : nil;
                     if (!url) {
                         return kAudioUnitErr_InvalidProperty;
                     }
                     auto* info = static_cast<AudioUnitCocoaViewInfo*>(data);
                     info->mCocoaAUViewBundleLocation = static_cast<CFURLRef>(CFRetain((__bridge CFURLRef)url));
-                    info->mCocoaAUViewClass[0] = static_cast<CFStringRef>(CFRetain(CFSTR("CalibrationViewFactory")));
+                    info->mCocoaAUViewClass[0] = static_cast<CFStringRef>(CFBridgingRetain(factoryName));
                     return noErr;
                 }
             }
