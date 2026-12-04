@@ -1,5 +1,5 @@
 SHELL := /bin/bash
-VERSION := 0.1.2
+VERSION := 0.1.3
 CORE := Sources/TunaCore
 CORE_MANIFEST := $(CORE)/Cargo.toml
 EDITOR := Sources/Tuna/Editor

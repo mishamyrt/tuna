@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.1.3](https://github.com/mishamyrt/tuna/compare/v0.1.2..v0.1.3) - 2026-12-04
+
+### 🚀 Features
+
+- Improve ui
+
 ## [0.1.2](https://github.com/mishamyrt/tuna/compare/v0.1.1..v0.1.2) - 2026-11-23
 
 ### 🐛 Bug Fixes
